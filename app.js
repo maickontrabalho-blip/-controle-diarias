@@ -139,11 +139,14 @@
   }
   function paymentDueForDiary(d,company){
     const date=String(d.data||''); if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return '';
-    const [y,m,day]=date.split('-').map(Number); const rule=company?.regra_pagamento||'quinzenal_05_20';
-    let dueMonth=m, dueDay=5; if(day>=16) dueDay=20; dueMonth+=1; if(dueMonth>12){dueMonth=1; y+=1;}
-    if(rule==='mensal_05'){dueDay=5; dueMonth=m+1; if(dueMonth>12){dueMonth=1;y+=1;}}
-    if(rule==='mensal_20'){dueDay=20; dueMonth=m+1; if(dueMonth>12){dueMonth=1;y+=1;}}
-    return `${String(dueDay).padStart(2,'0')}/${String(dueMonth).padStart(2,'0')}/${y}`;
+    let [year,month,day]=date.split('-').map(Number);
+    const rule=company?.regra_pagamento||'quinzenal_05_20';
+    let dueDay=day>=16?20:5;
+    if(rule==='mensal_05') dueDay=5;
+    if(rule==='mensal_20') dueDay=20;
+    let dueMonth=month+1;
+    if(dueMonth>12){dueMonth=1;year+=1;}
+    return `${String(dueDay).padStart(2,'0')}/${String(dueMonth).padStart(2,'0')}/${year}`;
   }
   function paymentRuleLabel(company){const r=company?.regra_pagamento||'quinzenal_05_20';return r==='mensal_05'?'Mensal — dia 5 do mês seguinte':r==='mensal_20'?'Mensal — dia 20 do mês seguinte':'Quinzenal — 1 a 15 no dia 5; 16 ao fim no dia 20 do mês seguinte';}
   function reportCompanyDetail(id){
