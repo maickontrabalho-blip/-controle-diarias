@@ -275,16 +275,46 @@
       const companyId=$('#custom-report-company')?.value||'', period=$('#custom-report-period')?.value||'month', month=$('#custom-report-month')?.value||state.month;
       if(!/^\d{4}-\d{2}$/.test(month))throw new Error('Selecione um mês válido.');
       const opts={dates:$('#report-include-dates')?.checked,values:$('#report-include-values')?.checked,due:$('#report-include-due')?.checked,status:$('#report-include-status')?.checked,summary:$('#report-include-summary')?.checked};
-      const [y,m]=month.split('-').map(Number),last=new Date(y,m,0).getDate(),start=period==='second'?16:1,end=period==='first'?15:last;
+      const [year,monthNumber]=month.split('-').map(Number);
+      const last=new Date(year,monthNumber,0).getDate();
+      const start=period==='second'?16:1;
+      const end=period==='first'?15:last;
       const company=companyId?state.empresas.find(e=>String(e.id)===String(companyId)):null;
-      // Normalize dates from either YYYY-MM-DD or DD/MM/YYYY before filtering.
-      const toISO=x=>{const v=String(x||'').trim();if(/^\d{4}-\d{2}-\d{2}$/.test(v))return v;if(/^\d{2}\/\d{2}\/\d{4}$/.test(v)){const [dd,mm,yy]=v.split('/');return `${yy}-${mm}-${dd}`;}return '';};
-      const list=state.diarias.filter(x=>{const iso=toISO(x.data),day=Number(iso.slice(8,10));return iso.startsWith(month)&&day>=start&&day<=end&&(!companyId||String(x.empresa_id)===String(companyId));}).sort((a,b)=>toISO(a.data).localeCompare(toISO(b.data))||String(a.id||'').localeCompare(String(b.id||'')));
-      const total=sum(list,'valor_total'),paid=sum(list.filter(x=>(x.status_pagamento||'Pendente')==='Pago'),'valor_total'),pending=Math.max(0,total-paid),qty=list.reduce((acc,x)=>acc+(Number(x.quantidade)||1),0),label=period==='first'?'1ª quinzena (01–15)':period==='second'?`2ª quinzena (16–${last})`:'Mês completo';
+      // Aceita datas ISO, ISO com horário e datas brasileiras antigas.
+      const toISO=value=>{
+        const v=String(value??'').trim();
+        let match=v.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if(match)return `${match[1]}-${match[2]}-${match[3]}`;
+        match=v.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+        if(match)return `${match[3]}-${match[2]}-${match[1]}`;
+        return '';
+      };
+      const toNumber=value=>{
+        if(typeof value==='number')return Number.isFinite(value)?value:0;
+        let v=String(value??'').trim().replace(/R\$|\s/g,'');
+        if(v.includes(','))v=v.replace(/\./g,'').replace(',','.');
+        const n=Number(v);return Number.isFinite(n)?n:0;
+      };
+      const diaryValue=x=>{
+        const stored=toNumber(x.valor_total);
+        if(stored!==0)return stored;
+        return toNumber(x.valor_diaria)*toNumber(x.quantidade||1);
+      };
+      const list=state.diarias.filter(x=>{
+        const iso=toISO(x.data);
+        if(!iso)return false;
+        const day=Number(iso.slice(8,10));
+        return iso.slice(0,7)===month&&day>=start&&day<=end&&(!companyId||String(x.empresa_id)===String(companyId));
+      }).sort((a,b)=>toISO(a.data).localeCompare(toISO(b.data))||String(a.id||'').localeCompare(String(b.id||'')));
+      const total=list.reduce((acc,x)=>acc+diaryValue(x),0);
+      const paid=list.filter(x=>String(x.status_pagamento||'Pendente').trim().toLowerCase()==='pago').reduce((acc,x)=>acc+diaryValue(x),0);
+      const pending=Math.max(0,total-paid);
+      const qty=list.reduce((acc,x)=>acc+toNumber(x.quantidade||1),0);
+      const label=period==='first'?'1ª quinzena (01–15)':period==='second'?`2ª quinzena (16–${last})`:'Mês completo';
       const columns=(opts.dates?'<th>Data</th>':'')+'<th>Empresa</th><th>Veículo</th><th>Placa</th><th>Rota / observações</th><th>Qtd.</th>'+(opts.values?'<th>Valor</th>':'')+(opts.due?'<th>Previsão</th>':'')+(opts.status?'<th>Situação</th>':'');
       const routeText=x=>String(x.rota??x.observacoes??x.observacao??x.route??x.description??'').trim();
-      const rows=list.map(x=>`<tr>${opts.dates?`<td>${dateBR(x.data)}</td>`:''}<td>${esc(companyName(x.empresa_id))}</td><td>${esc(x.veiculo_tipo||x.veiculo||'—')}</td><td>${esc(x.placa||'—')}</td><td class="route-cell">${esc(routeText(x)||'—')}</td><td>${esc(x.quantidade||1)}</td>${opts.values?`<td>${money(x.valor_total)}</td>`:''}${opts.due?`<td>${esc(paymentDueForDiary(x,state.empresas.find(e=>String(e.id)===String(x.empresa_id)))||'—')}</td>`:''}${opts.status?`<td>${esc(x.status_pagamento||'Pendente')}</td>`:''}</tr>`).join('');
-      const art=document.createElement('div');art.className='report-art';art.innerHTML=`<div class=report-brand>CD <span>CONTROLE DE DIÁRIAS</span></div><h1>RELATÓRIO DETALHADO DE TRABALHO</h1><div class=report-sub>${esc(company?.nome_fantasia||company?.razao_social||'Todas as empresas')}<br>${label} • ${new Date(month+'-15T12:00:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}</div>${opts.summary?`<div class=report-summary><div><small>DIÁRIAS / QUANTIDADE</small><b>${qty}</b><small>${list.length} lançamento(s)</small></div><div><small>VALOR TRABALHADO</small><b>${money(total)}</b></div>${opts.status?`<div><small>PAGO</small><b>${money(paid)}</b></div><div><small>PENDENTE</small><b>${money(pending)}</b></div>`:''}</div>`:''}<table class=report-data><thead><tr>${columns}</tr></thead><tbody>${rows||`<tr><td colspan="${8}" class="empty-report">Nenhuma diária encontrada nesse período.</td></tr>`}</tbody></table><div class=report-footer>Registros incluídos: ${list.length} • Quantidade total: ${qty}<br>Gerado em ${new Date().toLocaleString('pt-BR')}</div>`;
+      const rows=list.map(x=>`<tr>${opts.dates?`<td>${dateBR(x.data)}</td>`:''}<td>${esc(companyName(x.empresa_id))}</td><td>${esc(x.veiculo_tipo||x.veiculo||'—')}</td><td>${esc(x.placa||'—')}</td><td class="route-cell">${esc(routeText(x)||'—')}</td><td>${esc(x.quantidade||1)}</td>${opts.values?`<td>${money(diaryValue(x))}</td>`:''}${opts.due?`<td>${esc(paymentDueForDiary(x,state.empresas.find(e=>String(e.id)===String(x.empresa_id)))||'—')}</td>`:''}${opts.status?`<td>${esc(x.status_pagamento||'Pendente')}</td>`:''}</tr>`).join('');
+      const art=document.createElement('div');art.className='report-art';art.innerHTML=`<div class=report-brand>CD <span>CONTROLE DE DIÁRIAS</span></div><h1>RELATÓRIO DETALHADO DE TRABALHO</h1><div class=report-sub>${esc(company?.nome_fantasia||company?.razao_social||'Todas as empresas')}<br>${label} • ${new Date(month+'-15T12:00:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}</div>${opts.summary?`<div class=report-summary><div><small>DIÁRIAS / QUANTIDADE</small><b>${qty}</b><small>${list.length} lançamento(s)</small></div><div><small>VALOR TRABALHADO</small><b>${money(total)}</b></div>${opts.status?`<div><small>PAGO</small><b>${money(paid)}</b></div><div><small>PENDENTE</small><b>${money(pending)}</b></div>`:''}</div>`:''}<table class=report-data><thead><tr>${columns}</tr></thead><tbody>${rows||`<tr><td colspan="${(opts.dates?1:0)+4+(opts.values?1:0)+(opts.due?1:0)+(opts.status?1:0)}" class="empty-report">Nenhuma diária encontrada nesse período.</td></tr>`}</tbody></table><div class=report-footer>Registros incluídos: ${list.length} • Quantidade total: ${qty}<br>Gerado em ${new Date().toLocaleString('pt-BR')}</div>`;
       const preview=$('#custom-report-preview');if(!preview)throw new Error('Área de pré-visualização não encontrada. Atualize a página e tente novamente.');preview.innerHTML='';preview.appendChild(art);
       await ensureReportLibraries(type);
       const canvas=await window.html2canvas(art,{backgroundColor:'#0b1220',scale:2,useCORS:true,logging:false,windowWidth:art.offsetWidth});
